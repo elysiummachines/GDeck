@@ -15,7 +15,7 @@
 pub mod ffi;
 
 use core::ptr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Once;
 
 use crate::config::{classify_target, Action, Slot, TargetKind};
@@ -118,6 +118,55 @@ fn revalidate(target: &str) -> Result<TargetKind> {
 
 fn refused_err<T>(reason: &str) -> Result<T> {
     Err(refused(reason))
+}
+
+/// Case insensitive extension test. Used rather than lowercasing the whole
+/// path, which would allocate a copy of every target on every press.
+fn has_extension(path: &str, extension: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|found| found.eq_ignore_ascii_case(extension))
+}
+
+/// Refuse a launch target Windows cannot start, while there is still
+/// something useful to say about why.
+///
+/// Measured rather than assumed. A directory comes back from CreateProcessW
+/// as win32 5, access denied, which reads like a permissions problem on a
+/// machine where permissions are fine. A shortcut comes back as 193, not a
+/// valid application. A path that is not there comes back as 2. All three
+/// are accurate, and not one of them says what to do instead.
+///
+/// The shortcut test runs first because it is a property of the config and
+/// not of the disk: aiming a launch at a .lnk is the wrong approach whether
+/// or not the file happens to be there today.
+///
+/// This runs at press time and deliberately not at parse time. A target on
+/// a drive that is not mounted yet is not a malformed config, and parsing is
+/// all or nothing, so refusing there would throw out the whole file over one
+/// key pointing at a removable disk.
+fn check_launchable(target: &str) -> Result<()> {
+    if has_extension(target, "lnk") {
+        return refused_err(
+            "that is a shortcut, and a launch cannot resolve one. \
+             Open path or URL can, so use that instead.",
+        );
+    }
+
+    let attributes = unsafe { GetFileAttributesW(wide(target).as_ptr()) };
+
+    if attributes == INVALID_FILE_ATTRIBUTES {
+        return refused_err("nothing exists at that path. Check it is still where it was.");
+    }
+
+    if attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+        return refused_err(
+            "that is a folder, not a program. A launch needs an executable; \
+             use Open path or URL to open a folder.",
+        );
+    }
+
+    Ok(())
 }
 
 /// Full path of the image backing a process, if it can be read.
@@ -377,6 +426,7 @@ pub fn perform(slot: &Slot, context: &Context<'_>) -> Result<Performed> {
 
             match kind {
                 TargetKind::AbsolutePath => {
+                    check_launchable(target)?;
                     let process_id = start_process(target, args, workdir, 0, SW_SHOWNORMAL as u16)?;
                     Ok(Performed::Launched { process_id })
                 }
@@ -693,5 +743,57 @@ mod tests {
         let (action, detail) = describe(&slot);
         assert_eq!(action, "launch");
         assert_eq!(detail, r"C:\Steam\steam.exe");
+    }
+
+    fn system_root() -> String {
+        std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string())
+    }
+
+    #[test]
+    fn a_shortcut_is_refused_and_told_where_to_go_instead() {
+        let err = check_launchable(r"C:\Users\Someone\Desktop\Thing.lnk").unwrap_err();
+        let text = format!("{}", err);
+        assert!(text.contains("shortcut"), "{}", text);
+        assert!(text.contains("Open path or URL"), "{}", text);
+    }
+
+    #[test]
+    fn the_shortcut_test_does_not_care_about_case() {
+        assert!(
+            check_launchable(r"C:\somewhere\Thing.LNK").is_err(),
+            "an uppercase extension is the same shortcut"
+        );
+    }
+
+    #[test]
+    fn a_folder_is_refused_as_a_folder_rather_than_as_access_denied() {
+        // The bug this exists for. CreateProcessW answers win32 5 here, which
+        // put "access denied" in front of someone whose permissions were fine.
+        let err = check_launchable(&system_root()).unwrap_err();
+        let text = format!("{}", err);
+        assert!(text.contains("folder"), "{}", text);
+        assert!(
+            !text.contains("win32"),
+            "should not be a bare code: {}",
+            text
+        );
+    }
+
+    #[test]
+    fn a_path_that_is_not_there_says_so_rather_than_giving_a_code() {
+        let missing = format!(r"{}\this-does-not-exist-9f3a2c.exe", system_root());
+        let err = check_launchable(&missing).unwrap_err();
+        let text = format!("{}", err);
+        assert!(text.contains("nothing exists"), "{}", text);
+    }
+
+    #[test]
+    fn a_real_executable_is_still_allowed_through() {
+        let notepad = format!(r"{}\System32\notepad.exe", system_root());
+        assert!(
+            check_launchable(&notepad).is_ok(),
+            "{} is a real program and must not be refused",
+            notepad
+        );
     }
 }

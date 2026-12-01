@@ -98,9 +98,15 @@ fn string_from(buffer: &[u16]) -> String {
 }
 
 /// Ask for a program. Returns `None` if the dialog was cancelled.
+///
+/// `.lnk` is deliberately not offered. A launch hands the path to
+/// `CreateProcessW` as `lpApplicationName`, which cannot resolve a shortcut
+/// and answers win32 193, so the picker would be inviting a choice that
+/// always fails at press time. Shortcuts belong to Open path or URL, which
+/// goes through `ShellExecuteExW` and resolves them.
 pub fn pick_program() -> Option<String> {
     pick_file(&[
-        ("Programs", "*.exe;*.com;*.bat;*.cmd;*.lnk"),
+        ("Programs", "*.exe;*.com;*.bat;*.cmd"),
         ("All files", "*.*"),
     ])
 }
