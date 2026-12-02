@@ -4,6 +4,24 @@ Notable changes, newest first. Each version's section is what the GitHub
 release for that tag says, because `release.yml` reads this file rather than
 writing its own notes.
 
+## v0.1.2
+
+A bug fix release. Two things that failed in ways that made it look like
+your machine was broken.
+
+- **The window opens at a size the screen can actually hold.** It always
+  opened at 1040x700, which is cramped on a large monitor, while the size
+  that suits one is taller than the usable desktop on a 1920x1080 screen.
+  The preferred size is now clamped to what the primary monitor reports,
+  so a large screen gets the whole window and a small one gets a window
+  whose bottom edge is not under the taskbar.
+- **A launch target that cannot be launched is refused by name.** A key
+  pointing at a folder gave "win32 error 5 (access denied)" on a machine
+  where nothing was wrong with permissions, a shortcut gave 193, and a
+  path that had moved gave 2. All three now say which it is and what to
+  do instead. The Browse dialog also stopped offering `.lnk` for a launch,
+  since `CreateProcessW` cannot resolve one.
+
 ## v0.1.1
 
 A bug fix release. The G keys do exactly what they did in v0.1.0.
