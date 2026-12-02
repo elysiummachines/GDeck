@@ -105,6 +105,11 @@ pub const SEE_MASK_FLAG_NO_UI: u32 = 0x0000_0400;
 
 pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x0000_1000;
 
+/// What `GetFileAttributesW` hands back when it cannot read the path at all,
+/// which for our purposes means nothing is there.
+pub const INVALID_FILE_ATTRIBUTES: u32 = 0xFFFF_FFFF;
+pub const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
+
 pub const COINIT_APARTMENTTHREADED: u32 = 0x2;
 pub const COINIT_DISABLE_OLE1DDE: u32 = 0x4;
 
@@ -123,6 +128,9 @@ extern "system" {
     ) -> i32;
     pub fn CloseHandle(handle: isize) -> i32;
     pub fn GetLastError() -> u32;
+    /// Read only. Used to refuse a target that cannot be started before
+    /// `CreateProcessW` turns it into a bare error code.
+    pub fn GetFileAttributesW(file_name: *const u16) -> u32;
     pub fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> isize;
     pub fn QueryFullProcessImageNameW(
         process: isize,
