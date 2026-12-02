@@ -14,6 +14,7 @@ mod icons;
 mod single_instance;
 mod theme;
 mod tray;
+mod window;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -2299,10 +2300,16 @@ fn main() -> eframe::Result<()> {
     // build.rs fills, and that is what Explorer and a pinned button show.
     // This one is the window's own, for the title bar and Alt Tab.
     const ICON: u32 = 64;
+
+    // Measured by dragging the window to a comfortable size on a 2560x1440
+    // monitor. It is what the deck asks for rather than what it always gets:
+    // `window::fit_to_primary` cuts it down on a screen that cannot hold it.
+    const PREFERRED_SIZE: [f32; 2] = [1736.0, 1050.0];
+    const MINIMUM_SIZE: [f32; 2] = [820.0, 560.0];
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1040.0, 700.0])
-            .with_min_inner_size([820.0, 560.0])
+            .with_inner_size(window::fit_to_primary(PREFERRED_SIZE, MINIMUM_SIZE))
+            .with_min_inner_size(MINIMUM_SIZE)
             .with_title("G Deck")
             .with_icon(egui::IconData {
                 rgba: iconart::rgba(ICON),
