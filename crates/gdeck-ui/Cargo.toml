@@ -24,7 +24,7 @@ gdeck = { path = "../gdeck" }
 # machinery, roughly doubling the tree, for a screen reader integration this
 # does not use. `default_fonts` is kept so there is always a working typeface
 # even if the system font cannot be read.
-eframe = { version = "0.37", default-features = false, features = [
+eframe = { version = "0.38", default-features = false, features = [
     "glow",
     "default_fonts",
     # Not optional. Turning default features off silently removed this, and
