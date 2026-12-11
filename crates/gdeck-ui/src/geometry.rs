@@ -253,7 +253,7 @@ impl Geometry {
 
     /// Parse what [`Geometry::to_ini`] wrote.
     ///
-    /// Anything unparseable, missing or not finite is treated as absent
+    /// Anything unparsable, missing or not finite is treated as absent
     /// rather than as an error. A corrupt window position is not a reason to
     /// refuse to start.
     pub fn from_ini(text: &str) -> Self {
