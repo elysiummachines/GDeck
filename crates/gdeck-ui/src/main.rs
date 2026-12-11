@@ -9,6 +9,7 @@
 mod appicon;
 mod autostart;
 mod filedialog;
+mod geometry;
 mod iconart;
 mod icons;
 mod single_instance;
@@ -339,6 +340,17 @@ struct App {
     /// Set when Quit is chosen, so the next close request is honoured
     /// instead of being turned into a hide.
     quitting: Arc<AtomicBool>,
+    /// What is on disk in `window.ini`, so a frame that moved nothing does
+    /// not rewrite the file.
+    geometry: geometry::Geometry,
+    /// Throttle. A drag reports a new position every frame, and that is not
+    /// a reason to touch the disk sixty times a second.
+    geometry_written: Instant,
+    /// The window handle, once there is a window. See [`App::window`].
+    window: Option<isize>,
+    /// Cleared once the restored position has been checked against where the
+    /// window actually landed. See [`App::place_window`].
+    geometry_to_place: Option<[f32; 2]>,
 }
 
 fn describe_integrity() -> (String, bool, bool) {
@@ -367,7 +379,7 @@ fn describe_integrity() -> (String, bool, bool) {
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>) -> App {
+    fn new(cc: &eframe::CreationContext<'_>, restored: geometry::Geometry) -> App {
         theme::install_fonts(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx);
 
@@ -485,7 +497,125 @@ impl App {
             _reader: reader,
             _tray: tray,
             quitting,
+            geometry: restored,
+            geometry_written: Instant::now(),
+            geometry_to_place: restored.position,
+            window: None,
         }
+    }
+
+    /// Put the window exactly where it was, once, on an early frame.
+    ///
+    /// `ViewportBuilder::with_position` takes logical points, and winit turns
+    /// those into pixels with a scale factor it picks before the window
+    /// exists. On a desktop where every monitor runs at the same scale that
+    /// lands on the pixel. On a mixed one it can be out by the ratio between
+    /// two monitors, which is enough to miss the monitor entirely.
+    ///
+    /// `SetWindowPos` has no such problem. It takes physical pixels, which
+    /// is what was saved, so no conversion happens at all. The builder gets
+    /// the best approximation available, which keeps the window from visibly
+    /// jumping, and this corrects it once the window is real.
+    fn place_window(&mut self) {
+        let Some(wanted) = self.geometry_to_place.take() else {
+            return;
+        };
+        if self.geometry.maximized {
+            return;
+        }
+
+        // No window on screen yet. Put it back and try again next frame
+        // rather than giving up on the position.
+        let Some(window) = self.window() else {
+            self.geometry_to_place = Some(wanted);
+            return;
+        };
+        let Some(landed) = geometry::window_position(window) else {
+            self.geometry_to_place = Some(wanted);
+            return;
+        };
+
+        // A pixel or two of difference is rounding, not a missed monitor.
+        let out_by = (landed[0] - wanted[0])
+            .abs()
+            .max((landed[1] - wanted[1]).abs());
+        if out_by > 2.0 {
+            geometry::move_window(window, wanted);
+        }
+    }
+
+    /// This process's window, found once and kept.
+    ///
+    /// Looked up lazily because it does not exist on the first frame, and
+    /// cached because hiding to the tray makes it invisible to the search
+    /// that found it.
+    fn window(&mut self) -> Option<isize> {
+        if self.window.is_none() {
+            self.window = geometry::window_handle();
+        }
+        self.window
+    }
+
+    /// Note where the window is, and write it out if it has moved.
+    ///
+    /// Written as it changes rather than on the way out. Exit is not a
+    /// reliable moment: this machine has lost power nineteen times in a day,
+    /// and a tray quit or a kill never reaches a shutdown hook at all.
+    fn remember_window(&mut self, ctx: &egui::Context) {
+        if self.fullscreen {
+            return;
+        }
+
+        let info = ctx.input(|input| input.viewport().clone());
+        let maximized = info.maximized.unwrap_or(false);
+        let window = self.window();
+
+        let mut now = self.geometry;
+        now.maximized = maximized;
+
+        // A maximized window's rectangle is the monitor, not the size anyone
+        // chose. Keep the size and position it had before, the way Windows
+        // does, so unmaximizing goes back to it.
+        if !maximized {
+            // Position from Windows, in pixels. Size from egui, in points.
+            // Each is asked of whichever one answers in the unit it will be
+            // given back in: the position goes to `SetWindowPos`, the size
+            // goes to `with_inner_size`.
+            if let Some(position) = window.and_then(geometry::window_position) {
+                // Windows parks a minimized window at -32000. That is a
+                // state, not a place, and restoring it would lose the window.
+                if position[0] > -30000.0 && position[1] > -30000.0 {
+                    now.position = Some(position);
+                }
+            }
+            if let Some(inner) = info.inner_rect {
+                let size = inner.size();
+                if size.x > 0.0 && size.y > 0.0 {
+                    now.size = Some([size.x, size.y]);
+                }
+            }
+        }
+
+        if now == self.geometry {
+            return;
+        }
+        // A drag reports a new rectangle every frame. One write per 400ms is
+        // often enough that nothing is lost and rare enough to be free.
+        //
+        // Asking for a repaint matters as much as the throttle does. egui
+        // stops drawing when nothing is happening, and letting go of a window
+        // is exactly nothing happening, so without this the last position of
+        // a drag is the one that never gets written.
+        const EVERY: Duration = Duration::from_millis(400);
+        let waited = self.geometry_written.elapsed();
+        if waited < EVERY {
+            ctx.request_repaint_after(EVERY - waited);
+            return;
+        }
+
+        self.geometry = now;
+        self.geometry_written = Instant::now();
+        geometry::save(&now);
     }
 
     /// The real icon for a target, loaded once and kept.
@@ -1058,6 +1188,9 @@ fn heading(ui: &mut egui::Ui, text: &str) {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.place_window();
+        self.remember_window(ui.ctx());
+
         let (connected, held, last_press, last_result, last_shell) = {
             let state = self.live.lock().expect("live state");
             (
@@ -2324,20 +2457,54 @@ fn main() -> eframe::Result<()> {
     // `window::fit_to_primary` cuts it down on a screen that cannot hold it.
     const PREFERRED_SIZE: [f32; 2] = [1736.0, 1050.0];
     const MINIMUM_SIZE: [f32; 2] = [820.0, 560.0];
+
+    // Where it was last time, if that is still somewhere this desktop can
+    // show. A first run, a deleted file or a position on a monitor that has
+    // been unplugged all fall through to the first run behaviour.
+    let saved = geometry::load().unwrap_or_default();
+    let size = saved
+        .size
+        .unwrap_or_else(|| window::fit_to_primary(PREFERRED_SIZE, MINIMUM_SIZE));
+    let scale = geometry::system_scale();
+    let position = saved.position.filter(|at| {
+        geometry::reachable(
+            *at,
+            [size[0] * scale, size[1] * scale],
+            &geometry::monitors(),
+        )
+    });
+
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size(size)
+        .with_min_inner_size(MINIMUM_SIZE)
+        .with_title("G Deck")
+        .with_icon(egui::IconData {
+            rgba: iconart::rgba(ICON),
+            width: ICON,
+            height: ICON,
+        });
+    if let Some([x, y]) = position {
+        viewport = viewport.with_position(egui::pos2(x / scale, y / scale));
+    }
+    if saved.maximized {
+        viewport = viewport.with_maximized(true);
+    }
+
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size(window::fit_to_primary(PREFERRED_SIZE, MINIMUM_SIZE))
-            .with_min_inner_size(MINIMUM_SIZE)
-            .with_title("G Deck")
-            .with_icon(egui::IconData {
-                rgba: iconart::rgba(ICON),
-                width: ICON,
-                height: ICON,
-            }),
+        viewport,
         ..Default::default()
     };
 
-    eframe::run_native("G Deck", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+    let restored = geometry::Geometry {
+        position,
+        size: Some(size),
+        maximized: saved.maximized,
+    };
+    eframe::run_native(
+        "G Deck",
+        options,
+        Box::new(move |cc| Ok(Box::new(App::new(cc, restored)))),
+    )
 }
 
 #[cfg(test)]
