@@ -128,6 +128,35 @@ fn has_extension(path: &str, extension: &str) -> bool {
         .is_some_and(|found| found.eq_ignore_ascii_case(extension))
 }
 
+/// The directory a launched program starts in.
+///
+/// An explicit `workdir` wins. With none, the program starts in the folder
+/// its own executable lives in, which is what a Windows shortcut does: the
+/// installer writes the exe into Target and its folder into Start in.
+///
+/// The alternative, and what this replaced, is passing nothing and letting
+/// the child inherit G Deck's own directory. That is arbitrary, since it is
+/// wherever G Deck happens to have been started from, and for some programs
+/// it is fatal. OBS Studio resolves its locale files as
+/// `..\..\data\obs-studio\locale` against the current directory, so started
+/// from anywhere but its own `bin\64bit` it puts up "Failed to find
+/// locale/en-US.ini" and refuses to open. Its own Start Menu shortcut sets
+/// Start in for exactly that reason.
+///
+/// An empty answer means pass nothing, which is the old behaviour. That can
+/// only happen for a path with no parent, and a launch target always has one
+/// by the time this is called because [`check_launchable`] has already
+/// proved the file is there.
+fn launch_directory<'a>(target: &'a str, workdir: &'a str) -> &'a str {
+    if !workdir.is_empty() {
+        return workdir;
+    }
+    Path::new(target)
+        .parent()
+        .and_then(Path::to_str)
+        .unwrap_or("")
+}
+
 /// Refuse a launch target Windows cannot start, while there is still
 /// something useful to say about why.
 ///
@@ -427,7 +456,9 @@ pub fn perform(slot: &Slot, context: &Context<'_>) -> Result<Performed> {
             match kind {
                 TargetKind::AbsolutePath => {
                     check_launchable(target)?;
-                    let process_id = start_process(target, args, workdir, 0, SW_SHOWNORMAL as u16)?;
+                    let directory = launch_directory(target, workdir);
+                    let process_id =
+                        start_process(target, args, directory, 0, SW_SHOWNORMAL as u16)?;
                     Ok(Performed::Launched { process_id })
                 }
                 // A URI has no executable to name, so it must go to the handler.
@@ -747,6 +778,37 @@ mod tests {
 
     fn system_root() -> String {
         std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string())
+    }
+
+    #[test]
+    fn with_no_workdir_a_program_starts_in_its_own_folder() {
+        // The OBS Studio bug. Started anywhere else it cannot find
+        // ..\..\data\obs-studio\locale and puts up two error dialogs.
+        assert_eq!(
+            launch_directory(r"C:\Program Files\obs-studio\bin\64bit\obs64.exe", ""),
+            r"C:\Program Files\obs-studio\bin\64bit"
+        );
+    }
+
+    #[test]
+    fn an_explicit_workdir_wins_over_the_programs_own_folder() {
+        assert_eq!(
+            launch_directory(r"C:\Program Files\Thing\thing.exe", r"D:\Scratch"),
+            r"D:\Scratch"
+        );
+    }
+
+    #[test]
+    fn a_program_at_the_root_of_a_drive_starts_at_that_root() {
+        assert_eq!(launch_directory(r"C:\thing.exe", ""), r"C:\");
+    }
+
+    #[test]
+    fn a_target_with_no_parent_at_all_passes_nothing() {
+        // Nothing is the old behaviour, inheriting our own directory. It is
+        // unreachable in practice because check_launchable has already proved
+        // the file exists, which means it is somewhere.
+        assert_eq!(launch_directory("", ""), "");
     }
 
     #[test]
