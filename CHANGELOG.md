@@ -4,6 +4,27 @@ Notable changes, newest first. Each version's section is what the GitHub
 release for that tag says, because `release.yml` reads this file rather than
 writing its own notes.
 
+## v0.1.4
+
+A bug fix release.
+
+- **A launched program starts in its own folder.** A launch passed no
+  working directory, so the program inherited G Deck's, which is whichever
+  folder G Deck happened to be started from. Any program that reads its own
+  files relative to the current directory then failed, and because the
+  folder varies, it failed for some people and not others. OBS Studio would
+  not open at all: it put up "Failed to find locale/en-US.ini" and then
+  "Failed to load locale" and closed, while the audit log recorded the
+  launch as started, because from G Deck's side it was. An empty `workdir`
+  now means the folder the target executable lives in, which is what a
+  Windows shortcut does. An explicit `workdir` still wins.
+- **A launch key can be given a working directory from the interface.**
+  `workdir` was already read from the config, written back to it and
+  honoured by the launcher, but nothing in the interface could set it, so
+  there was no way out from inside the app. A launch key now has a Start in
+  box beside Arguments, validated the same way the config parser validates
+  it.
+
 ## v0.1.3
 
 The launch target fix that the v0.1.2 release notes described but did not
