@@ -4,6 +4,25 @@ Notable changes, newest first. Each version's section is what the GitHub
 release for that tag says, because `release.yml` reads this file rather than
 writing its own notes.
 
+## v0.1.5
+
+The window comes back where you left it.
+
+- **G Deck reopens on the monitor it was closed on.** It opened at a size
+  picked from the primary monitor every time, on whichever monitor Windows
+  felt like, so on a desktop with more than one screen it had to be dragged
+  back after every reboot. Position, size and maximized state are now kept
+  in `window.ini` beside the config. A first run is unchanged, and so is
+  anything that deletes that file.
+- **A saved position is checked before it is used.** If the monitor it was
+  on has been unplugged, and less than 120 by 30 pixels of the window would
+  land on a screen that is still connected, the position is dropped and the
+  window opens somewhere visible instead. It is checked rather than clamped
+  onto the nearest monitor, because clamping is what sends a window saved
+  to the left of the primary back onto the primary. A missing, unreadable
+  or nonsense file is treated the same way as no file at all: a window
+  position is not a reason to refuse to start.
+
 ## v0.1.4
 
 A bug fix release.
