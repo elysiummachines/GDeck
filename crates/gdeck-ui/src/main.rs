@@ -26,7 +26,7 @@ use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, RichText, Sense,
 
 use gdeck::actions::{self, Performed};
 use gdeck::audit::Outcome;
-use gdeck::config::{classify_target, Action};
+use gdeck::config::{classify_target, Action, TargetKind};
 use gdeck::keys::{GKey, G_KEY_COUNT};
 use gdeck::{Config, Event, Policy, Reader, Sid, Slot};
 
@@ -184,10 +184,15 @@ impl Editor {
             Kind::Launch | Kind::Open => {
                 classify_target(target)?;
                 if self.kind == Kind::Launch {
+                    let workdir = self.workdir.trim();
+                    if !workdir.is_empty() && classify_target(workdir)? != TargetKind::AbsolutePath
+                    {
+                        return Err("Start in must be an absolute path to a folder.".to_string());
+                    }
                     Action::Launch {
                         target: target.to_string(),
                         args: self.args.trim().to_string(),
-                        workdir: self.workdir.trim().to_string(),
+                        workdir: workdir.to_string(),
                         focus_if_running: self.focus_if_running,
                     }
                 } else {
@@ -2167,6 +2172,19 @@ impl App {
                             .desired_width(f32::INFINITY)
                             .font(egui::TextStyle::Monospace)
                             .hint_text("optional"),
+                    );
+                    heading(ui, "START IN");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.editor.workdir)
+                            .desired_width(f32::INFINITY)
+                            .font(egui::TextStyle::Monospace)
+                            .hint_text("the program's own folder"),
+                    )
+                    .on_hover_text(
+                        "The working directory the program starts in.\n\nLeft empty \
+                         it is the folder the program itself lives in, which is what \
+                         a shortcut does and what nearly every program expects. Set \
+                         it only for a program that needs to start somewhere else.",
                     );
                     heading(ui, "OPTIONS");
                     ui.checkbox(
