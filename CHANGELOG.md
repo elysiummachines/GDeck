@@ -4,6 +4,21 @@ Notable changes, newest first. Each version's section is what the GitHub
 release for that tag says, because `release.yml` reads this file rather than
 writing its own notes.
 
+## v0.1.6
+
+G Deck comes back when you start it again.
+
+- **Starting G Deck straight after closing it works.** It did nothing at
+  all: no window, no tray icon, no message, and a second click worked. A
+  launch that found the single instance name taken assumed a copy was
+  running and told it to show itself, without checking that anything
+  answered. A copy that has just been killed holds that name for about
+  four seconds after it is gone, so nothing answered and the launch left.
+  It now waits for the old copy to let go, which is why a relaunch inside
+  those four seconds takes about five seconds to appear, and starts anyway
+  rather than leaving if nothing ever answers. Measured on a release
+  build: 0 relaunches out of 20 came up before, 20 out of 20 after.
+
 ## v0.1.5
 
 The window comes back where you left it.
