@@ -2439,12 +2439,15 @@ fn main() -> eframe::Result<()> {
     // One G Deck at a time. Clicking a pinned taskbar button starts a new
     // process, so without this every click leaves another keyboard reader
     // running and one G key press fires the action once per copy.
-    let _claim = match single_instance::acquire() {
-        Some(claim) => claim,
-        None => {
-            tray::wake_existing();
-            return Ok(());
-        }
+    let _claim = match single_instance::start(tray::wake_existing) {
+        single_instance::Start::Owner(claim) => Some(claim),
+        single_instance::Start::HandedOver => return Ok(()),
+        // The name is held and nothing answered it. A copy that cannot be
+        // woken cannot be reached from the taskbar either, so leaving here
+        // would strand someone with a G Deck they can neither see nor start.
+        // Two readers is the lesser failure, and the same call `acquire`
+        // already makes when the claim itself cannot be attempted.
+        single_instance::Start::NobodyAnswered => None,
     };
 
     // Windows reads an executable's icon from its resource section, which
