@@ -4,6 +4,18 @@ Notable changes, newest first. Each version's section is what the GitHub
 release for that tag says, because `release.yml` reads this file rather than
 writing its own notes.
 
+## v0.1.7
+
+G Deck can tell you which version it is.
+
+- **The executable carries its version and its name.** The file properties
+  Details tab was blank, Task Manager showed the file name instead of a
+  program name, a pinned shortcut was named gdeck-ui, and Windows recorded
+  faults against "gdeck-ui.exe version 0.0.0.0". A release already stamped
+  the version into the build and there was nowhere for it to land. The
+  executable now carries it, along with the product name, company and
+  copyright, where Explorer, Task Manager and the event log can read them.
+
 ## v0.1.6
 
 G Deck comes back when you start it again.
