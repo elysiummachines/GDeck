@@ -1,8 +1,10 @@
-//! Compiles the application icon into the executable.
+//! Compiles the application icon and the version block into the executable.
 //!
-//! Windows reads an executable's icon out of its resource section. Without
-//! one, Explorer, the taskbar and Alt Tab all fall back to the generic
-//! document icon, no matter what the running window does.
+//! Windows reads both out of an executable's resource section. Without an
+//! icon, Explorer, the taskbar and Alt Tab all fall back to the generic
+//! document icon, no matter what the running window does. Without a version
+//! block, the file properties are blank, Task Manager shows the file name,
+//! and the event log records a fault against "version 0.0.0.0".
 //!
 //! The usual way to get a resource section is `rc.exe` from the Windows SDK,
 //! or a crate that shells out to it. Neither is needed here: the `.res`
@@ -13,9 +15,13 @@
 //!
 //! Format reference: the RESOURCEHEADER layout, plus ICONDIR, GRPICONDIR and
 //! the BITMAPINFOHEADER based icon image, all as documented by Microsoft.
+//! The version block has its own file and its own reference there.
 
 #[path = "src/iconart.rs"]
 mod iconart;
+
+#[path = "src/versioninfo.rs"]
+mod versioninfo;
 
 use std::env;
 use std::fs;
@@ -27,17 +33,24 @@ const SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
 
 const RT_ICON: u16 = 3;
 const RT_GROUP_ICON: u16 = 14;
+const RT_VERSION: u16 = 16;
 
 /// Legacy loader hints. Win32 ignores them, but real `.res` files carry them
 /// and some tooling still reads them back.
 const MOVEABLE_DISCARDABLE: u16 = 0x1010;
 const MOVEABLE_PURE_DISCARDABLE: u16 = 0x1030;
+/// Not discardable, which is what rc.exe writes for a version resource.
+const MOVEABLE_PURE: u16 = 0x0030;
 
 const LANG_EN_US: u16 = 0x0409;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/iconart.rs");
+    println!("cargo:rerun-if-changed=src/versioninfo.rs");
+    // The release workflow rewrites the version in the manifest at tag time,
+    // and the block below is built from it.
+    println!("cargo:rerun-if-env-changed=CARGO_PKG_VERSION");
 
     // Nothing to do anywhere else, and the `.res` input is MSVC specific.
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
@@ -48,8 +61,8 @@ fn main() {
     }
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
-    let path = out_dir.join("gdeck-icon.res");
-    fs::write(&path, resource_file()).expect("write the icon resource");
+    let path = out_dir.join("gdeck.res");
+    fs::write(&path, resource_file()).expect("write the resources");
     println!("cargo:rustc-link-arg-bins={}", path.display());
 }
 
@@ -79,7 +92,43 @@ fn resource_file() -> Vec<u8> {
         LANG_EN_US,
         &group_directory(&images),
     );
+    entry(
+        &mut file,
+        RT_VERSION,
+        1,
+        MOVEABLE_PURE,
+        LANG_EN_US,
+        &version_block(),
+    );
     file
+}
+
+/// The version block, filled from the package version.
+///
+/// `stamp-version.ps1` rewrites that version in the manifest at tag time, so
+/// a tagged build says what the tag says and a build from a checkout says
+/// whatever is committed. The tag pattern the release workflow enforces is
+/// three plain numbers, so there is nothing else to parse here.
+fn version_block() -> Vec<u8> {
+    let release = env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION");
+
+    let mut numbers = [0u16; 4];
+    for (slot, part) in numbers.iter_mut().zip(release.split('.')) {
+        *slot = part.parse().unwrap_or(0);
+    }
+
+    versioninfo::version_info(&versioninfo::Details {
+        version: numbers,
+        release: &release,
+        company: "Elysium Machines",
+        // Task Manager shows this in its Name column.
+        description: "G Deck",
+        internal_name: "gdeck-ui",
+        original_filename: "gdeck-ui.exe",
+        product: "G Deck",
+        // Worded as LICENSE words it. If one changes so should the other.
+        copyright: "Copyright (c) 2026 Elysium Machines",
+    })
 }
 
 /// One RESOURCEHEADER followed by its data, padded to a four byte boundary.
